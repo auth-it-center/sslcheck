@@ -1,0 +1,110 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# vim: set ts=2 sw=2 tw=0 fo=cnqoj
+version: 2
+project_name: sslcheck
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - main: .
+    id: sslcheck
+    binary: sslcheck
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - arm64
+      - amd64
+
+archives:
+  - id: sslcheck
+    formats: [tar.gz]
+    # this name template makes the OS and Arch compatible with the results of `uname`.
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "386" }}i386
+      {{- else }}{{ .Arch }}{{ end }}
+      {{- if .Arm }}v{{ .Arm }}{{ end }}
+
+checksum:
+  name_template: "checksums.txt"
+
+signs:
+  - cmd: cosign
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - "--bundle=${signature}"
+      - "${artifact}"
+      - "--yes"
+    artifacts: checksum
+    output: true
+
+nfpms:
+  - id: sslcheck-pkg
+    ids: [sslcheck]
+    package_name: sslcheck
+    file_name_template: "{{ .ConventionalFileName }}"
+    vendor: "IT Center, Aristotle University of Thessaloniki"
+    homepage: "https://github.com/auth-it-center/sslcheck"
+    maintainer: "Lampros Fasoulas <lfasoula@it.auth.gr>"
+    description: "Fetch a host's TLS certificate and check it against its CRL(s)."
+    license: MIT
+    formats: [deb, rpm]
+    bindir: /usr/bin
+
+# Public GitHub release.
+release:
+  github:
+    owner: auth-it-center
+    name: sslcheck
+  footer: >-
+
+
+    ---
+
+    Released by [GoReleaser](https://github.com/goreleaser/goreleaser).
+
+# Homebrew Cask in your public tap.
+homebrew_casks:
+  - name: sslcheck
+    ids: [sslcheck]
+    binaries: [sslcheck]
+    homepage: "https://github.com/auth-it-center/sslcheck"
+    description: "Fetch a host's TLS certificate and check it against its CRL(s)"
+    repository:
+      owner: auth-it-center
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    commit_author:
+      name: goreleaser-bot
+      email: lfasoula@it.auth.gr
+
+uploads:
+  - name: nexus-apt-jammy
+    method: POST
+    exts: [deb]
+    target: "https://packages02.it.auth.gr/repository/jammy/"
+    username: "{{ .Env.NEXUS_USERNAME }}"
+    password: "{{ .Env.NEXUS_PASSWORD }}"
+
+  - name: nexus-yum
+    method: PUT
+    exts: [rpm]
+    target: "https://packages02.it.auth.gr/repository/rpm/"
+    username: "{{ .Env.NEXUS_USERNAME }}"
+    password: "{{ .Env.NEXUS_PASSWORD }}"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"

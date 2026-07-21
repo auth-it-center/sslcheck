@@ -87,21 +87,6 @@ homebrew_casks:
       name: goreleaser-bot
       email: lfasoula@it.auth.gr
 
-uploads:
-  - name: nexus-apt-jammy
-    method: POST
-    exts: [deb]
-    target: "https://packages02.it.auth.gr/repository/jammy/"
-    username: "{{ .Env.NEXUS_USERNAME }}"
-    password: "{{ .Env.NEXUS_PASSWORD }}"
-
-  - name: nexus-yum
-    method: PUT
-    exts: [rpm]
-    target: "https://packages02.it.auth.gr/repository/rpm/"
-    username: "{{ .Env.NEXUS_USERNAME }}"
-    password: "{{ .Env.NEXUS_PASSWORD }}"
-
 changelog:
   sort: asc
   filters:

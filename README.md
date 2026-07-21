@@ -5,8 +5,8 @@ concurrent, and scriptable.
 
 ```
 $ sslcheck example.com
-TARGET       STATUS  SUBJECT         ISSUER                                    EXPIRES     NOTE
-example.com  OK      CN=example.com  CN=Cloudflare TLS Issuing ECC CA 3,O=SS…  2026-08-29
+SERIAL                            TARGET       ISSUER                                    STATUS  EXPIRES     NOTE
+1AA73FEA257BE3334B9A29552E6F878E  example.com  CN=Cloudflare TLS Issuing ECC CA 3,O=SS…  OK      2026-08-29
 ```
 
 ## Install
@@ -35,14 +35,14 @@ sudo apt install sslcheck
 
 ### Fedora/RHEL/CentOS (dnf/yum)
 
-`sslcheck` is published into our shared `rpm` yum-hosted repo on Nexus
-alongside other internal packages (not a repo of its own):
+`sslcheck` is published into its own yum-hosted repo on Nexus, `yummy`
+(`$basearch` below resolves automatically to `x86_64` or `aarch64`):
 
 ```bash
 sudo tee /etc/yum.repos.d/sslcheck.repo > /dev/null <<'EOF'
 [sslcheck]
 name=sslcheck
-baseurl=https://packages02.it.auth.gr/repository/rpm/
+baseurl=https://packages02.it.auth.gr/repository/yummy/$basearch/
 enabled=1
 gpgcheck=0
 EOF
@@ -57,9 +57,22 @@ either install the package directly or extract the tarball and put the
 `sslcheck` binary on your `PATH`:
 
 ```bash
-tar -xzf sslcheck_Linux_x86_64.tar.gz
+tar -xzf sslcheck_Darwin_arm64.tar.gz    # or the Linux/x86_64 tarball, etc.
 sudo mv sslcheck /usr/local/bin/
 ```
+
+**macOS only:** since sslcheck isn't Apple-signed/notarized, a tarball
+downloaded via a browser (or anything else that sets the quarantine
+attribute) will get Gatekeeper-blocked the first time you run it —
+*"Apple could not verify 'sslcheck' is free of malware..."*. Clear the
+quarantine flag once, after extracting:
+
+```bash
+xattr -d com.apple.quarantine sslcheck
+```
+
+(The Homebrew Cask install path handles this automatically via a postflight
+hook — this manual step is only needed for direct tarball downloads.)
 
 Every release also publishes `checksums.txt` and `checksums.txt.sigstore.json`
 — a [Sigstore](https://www.sigstore.dev/) keyless signature bundle produced
@@ -98,21 +111,95 @@ sslcheck example.com:8443 internal.example.org
 sslcheck https://example.com/whatever
 ```
 
+Flags can go anywhere on the command line, not just before the targets —
+`sslcheck example.com -json` works the same as `sslcheck -json example.com`.
+Short flags also accept an attached value (`-c4` as well as `-c 4`).
+
 Or feed it a list (blank lines and `#`-comments are ignored):
 
 ```bash
 cat hosts.txt | sslcheck -json -c 20
 ```
 
+Or read targets from one or more files with `-f`/`-file` (comma-separated
+for multiple files; combine freely with targets given on the command line):
+
+```bash
+sslcheck -f hosts.txt
+sslcheck -f hosts.txt,more-hosts.txt extra.example.com
+```
+
 ### Flags
 
-| Flag        | Default | Description                                                                          |
-|-------------|---------|---------------------------------------------------------------------------------------|
-| `-c`        | `10`    | number of concurrent workers                                                          |
-| `-timeout`  | `8s`    | per-connection / CRL-fetch timeout                                                     |
-| `-port`     | `443`   | default port when a target doesn't specify one                                         |
-| `-json`     | `false` | output JSON instead of a table                                                         |
-| `-strict`   | `false` | require a normally-valid TLS chain before inspecting the cert (default: fetch regardless) |
+| Flag         | Default | Description                                                                          |
+|--------------|---------|---------------------------------------------------------------------------------------|
+| `-c`         | `10`    | number of concurrent workers                                                          |
+| `-timeout`   | `8s`    | per-connection / CRL-fetch timeout                                                     |
+| `-port`      | `443`   | default port when a target doesn't specify one                                         |
+| `-f`, `-file`| —       | read targets from a file (comma-separated for multiple files)                          |
+| `-json`      | `false` | output JSON instead of a table                                                         |
+| `-strict`    | `false` | require a normally-valid TLS chain before inspecting the cert (default: fetch regardless) |
+| `-starttls`  | `false` | connect in plaintext first and upgrade to TLS (SMTP/IMAP/POP3/FTP/LDAP; dialect inferred from the port — see [STARTTLS](#starttls)) |
+| `-revoked`   | `false` | only display targets that are revoked, or that errored out                              |
+| `-noout`     | `false` | suppress the normal report; only the fields selected below (if any) are printed         |
+| `-subject`   | `false` | print the certificate subject (appends a column; with `-noout`, prints just this field) |
+| `-issuer`    | `false` | print the certificate issuer (shown by default; with `-noout`, prints just this field)  |
+| `-serial`    | `false` | print the certificate serial number (shown by default; with `-noout`, prints just this field) |
+| `-san`       | `false` | print the certificate's Subject Alternative Names (appends a column; with `-noout`, prints just this field) |
+| `-startdate` | `false` | print the certificate's notBefore date (appends a column; with `-noout`, prints just this field) |
+| `-enddate`   | `false` | print the certificate's notAfter date (appends a column; with `-noout`, prints just this field) |
+
+### Selecting specific fields
+
+By default the table always shows `SERIAL`/`TARGET`/`ISSUER`/`STATUS`/`EXPIRES`/`NOTE`.
+`-subject`, `-san`, `-startdate`, and `-enddate` append extra columns to that
+same table when passed on their own:
+
+```bash
+$ sslcheck example.com -san
+SERIAL                            TARGET       ISSUER                                    STATUS  EXPIRES     NOTE  SAN
+1AA73FEA257BE3334B9A29552E6F878E  example.com  CN=Cloudflare TLS Issuing ECC CA 3,O=SS…  OK      2026-08-29        example.com,*.example.com
+```
+
+Add `-noout` to suppress the table entirely and print *only* the fields you
+select, one `target: field=value` line per field — mirroring
+`openssl x509 -noout -subject -issuer`:
+
+```bash
+$ sslcheck -noout -subject -issuer example.com
+example.com: subject=CN=example.com
+example.com: issuer=CN=Cloudflare TLS Issuing ECC CA 3,O=SSL Corporation,C=US
+```
+
+`-noout` with no fields selected prints nothing. `--json` output is
+unaffected by `-noout`/field flags — it always includes every field.
+
+### STARTTLS
+
+Some protocols (SMTP, IMAP, POP3, FTP, LDAP) start out in plaintext and
+switch to TLS mid-connection rather than negotiating TLS immediately like
+HTTPS does. Pass `-starttls` to do that upgrade instead of an implicit TLS
+handshake; the specific dialect is inferred from the target's port:
+
+| Port      | Protocol |
+|-----------|----------|
+| 25, 587   | SMTP     |
+| 143       | IMAP     |
+| 110       | POP3     |
+| 21        | FTP      |
+| 389       | LDAP     |
+
+```bash
+sslcheck -starttls smtp.example.org:587
+```
+
+To override the protocol for just one target regardless of `-starttls`,
+append `:starttls` (force the plaintext-upgrade dance) or `:tls` (force an
+implicit TLS handshake) to that target:
+
+```bash
+sslcheck smtp.example.org:587:starttls ldaps.example.org:636:tls
+```
 
 ### JSON output
 
@@ -125,6 +212,10 @@ $ sslcheck -json example.com
     "subject": "CN=example.com",
     "issuer": "CN=Cloudflare TLS Issuing ECC CA 3,O=SSL Corporation,C=US",
     "serial": "1aa73fea257be3334b9a29552e6f878e",
+    "sans": [
+      "example.com",
+      "*.example.com"
+    ],
     "not_before": "2026-05-31T21:39:12Z",
     "not_after": "2026-08-29T21:41:26Z",
     "crl_urls": [
@@ -146,6 +237,9 @@ highest-severity result across all of them:
 | `0`  | all targets OK                            |
 | `1`  | at least one target errored (unreachable, TLS failure, CRL fetch failure, ...) |
 | `2`  | at least one target's certificate is revoked |
+
+`-revoked` only filters what's *displayed* — the exit code still reflects
+every target checked, revoked/errored or not.
 
 ## License
 

@@ -3,11 +3,8 @@ package main
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/pem"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -15,26 +12,44 @@ import (
 
 // normalizeTarget turns whatever the user typed (bare hostname, host:port,
 // or a full URL) into an SNI hostname and a dialable address.
-func normalizeTarget(raw, defaultPort string) (host, addr string, err error) {
+func normalizeTarget(raw, defaultPort string) (host, addr, proto string, err error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return "", "", fmt.Errorf("empty target")
+		err = fmt.Errorf("empty target")
+		return
 	}
 
+	// A trailing ":starttls"/":tls" is an explicit per-target protocol
+	// override. Checked by value, not by colon count - a count-based
+	// heuristic can't tell a real port number (e.g. "ldap://host:389")
+	// apart from a protocol suffix, since both look like "one more
+	// colon-separated segment."
+	if parts := strings.Split(s, ":"); len(parts) >= 2 {
+		switch last := parts[len(parts)-1]; last {
+		case "starttls", "tls":
+			proto = last
+			s = strings.TrimSuffix(s, ":"+proto)
+		}
+	}
+
+	var url *url.URL
+
 	if strings.Contains(s, "://") {
-		u, perr := url.Parse(s)
-		if perr != nil {
-			return "", "", perr
+		url, err = url.Parse(s)
+		if err != nil {
+			return
 		}
-		host = u.Hostname()
+		host = url.Hostname()
 		if host == "" {
-			return "", "", fmt.Errorf("could not parse host from %q", raw)
+			err = fmt.Errorf("could not parse host from %q", raw)
+			return
 		}
-		p := u.Port()
+		p := url.Port()
 		if p == "" {
 			p = defaultPort
 		}
-		return host, net.JoinHostPort(host, p), nil
+		addr = net.JoinHostPort(host, p)
+		return
 	}
 
 	h, p, serr := net.SplitHostPort(s)
@@ -42,45 +57,8 @@ func normalizeTarget(raw, defaultPort string) (host, addr string, err error) {
 		h = s
 		p = defaultPort
 	}
-	return h, net.JoinHostPort(h, p), nil
-}
-
-func (c *crlCache) get(crlURL string, timeout time.Duration) (*x509.RevocationList, error) {
-	c.mu.Lock()
-	if rl, ok := c.m[crlURL]; ok {
-		c.mu.Unlock()
-		return rl, nil
-	}
-	c.mu.Unlock()
-
-	client := &http.Client{Timeout: timeout}
-	resp, err := client.Get(crlURL)
-	if err != nil {
-		return nil, fmt.Errorf("fetching CRL: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetching CRL: http %d", resp.StatusCode)
-	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("reading CRL body: %w", err)
-	}
-
-	// CRLs are usually DER, but some CAs publish PEM. Handle either.
-	if block, _ := pem.Decode(data); block != nil {
-		data = block.Bytes
-	}
-
-	rl, err := x509.ParseRevocationList(data)
-	if err != nil {
-		return nil, fmt.Errorf("parsing CRL: %w", err)
-	}
-
-	c.mu.Lock()
-	c.m[crlURL] = rl
-	c.mu.Unlock()
-	return rl, nil
+	addr = net.JoinHostPort(h, p)
+	return
 }
 
 // fetchChain does the TLS handshake and returns the peer's certificate chain.
@@ -89,36 +67,57 @@ func (c *crlCache) get(crlURL string, timeout time.Duration) (*x509.RevocationLi
 // expired, self-signed, or otherwise "invalid" by normal Go verification -
 // we want the cert regardless of that, and we do our own revocation check.
 // Pass -strict to require a normally-valid chain before proceeding.
-func fetchChain(host, addr string, timeout time.Duration, strict bool) ([]*x509.Certificate, error) {
-	d := &net.Dialer{Timeout: timeout}
+func fetchChain(host, addr, proto string, opts *TargetOptions) ([]*x509.Certificate, error) {
+	d := &net.Dialer{Timeout: opts.Timeout}
 	conf := &tls.Config{
 		ServerName:         host,
-		InsecureSkipVerify: !strict,
+		InsecureSkipVerify: !opts.Strict,
 	}
-	conn, err := tls.DialWithDialer(d, "tcp", addr, conf)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
 
-	state := conn.ConnectionState()
+	var tlsConn *tls.Conn
+	if proto != "tls" && (opts.StartTLS || proto == "starttls") {
+
+		conn, err := d.Dial("tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(opts.Timeout))
+
+		if err := startTLS(conn, addr); err != nil {
+			return nil, fmt.Errorf("starttls: %w", err)
+		}
+		tlsConn = tls.Client(conn, conf)
+		if err := tlsConn.Handshake(); err != nil {
+			return nil, err
+		}
+	} else {
+		var err error
+		tlsConn, err = tls.DialWithDialer(d, "tcp", addr, conf)
+		if err != nil {
+			return nil, err
+		}
+	}
+	defer tlsConn.Close()
+
+	state := tlsConn.ConnectionState()
 	if len(state.PeerCertificates) == 0 {
 		return nil, fmt.Errorf("server presented no certificates")
 	}
 	return state.PeerCertificates, nil
 }
 
-func checkTarget(raw, defaultPort string, timeout time.Duration, strict bool, cache *crlCache) Result {
+func checkTarget(raw string, opts *TargetOptions) Result {
 	r := Result{Target: raw}
 
-	host, addr, err := normalizeTarget(raw, defaultPort)
+	host, addr, proto, err := normalizeTarget(raw, opts.Port)
 	if err != nil {
 		r.Error = err
 		return r
 	}
 	r.Host = host
 
-	chain, err := fetchChain(host, addr, timeout, strict)
+	chain, err := fetchChain(host, addr, proto, opts)
 	if err != nil {
 		r.Error = fmt.Errorf("TLS handshake: %w", err)
 		return r
@@ -128,6 +127,7 @@ func checkTarget(raw, defaultPort string, timeout time.Duration, strict bool, ca
 	r.Subject = leaf.Subject.String()
 	r.Issuer = leaf.Issuer.String()
 	r.SerialHex = fmt.Sprintf("%x", leaf.SerialNumber)
+	r.SANs = leaf.DNSNames
 	r.NotBefore = leaf.NotBefore
 	r.NotAfter = leaf.NotAfter
 	r.CRLURLs = leaf.CRLDistributionPoints
@@ -152,7 +152,7 @@ func checkTarget(raw, defaultPort string, timeout time.Duration, strict bool, ca
 
 	var lastErr error
 	for _, crlURL := range leaf.CRLDistributionPoints {
-		rl, ferr := cache.get(crlURL, timeout)
+		rl, ferr := opts.Cache.Get(crlURL, opts.Timeout)
 		if ferr != nil {
 			lastErr = ferr
 			continue

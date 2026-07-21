@@ -35,14 +35,14 @@ sudo apt install sslcheck
 
 ### Fedora/RHEL/CentOS (dnf/yum)
 
-`sslcheck` is published into our shared `rpm` yum-hosted repo on Nexus
-alongside other internal packages (not a repo of its own):
+`sslcheck` is published into its own yum-hosted repo on Nexus, `yummy`
+(`$basearch` below resolves automatically to `x86_64` or `aarch64`):
 
 ```bash
 sudo tee /etc/yum.repos.d/sslcheck.repo > /dev/null <<'EOF'
 [sslcheck]
 name=sslcheck
-baseurl=https://packages02.it.auth.gr/repository/rpm/
+baseurl=https://packages02.it.auth.gr/repository/yummy/$basearch/
 enabled=1
 gpgcheck=0
 EOF
@@ -57,9 +57,22 @@ either install the package directly or extract the tarball and put the
 `sslcheck` binary on your `PATH`:
 
 ```bash
-tar -xzf sslcheck_Linux_x86_64.tar.gz
+tar -xzf sslcheck_Darwin_arm64.tar.gz    # or the Linux/x86_64 tarball, etc.
 sudo mv sslcheck /usr/local/bin/
 ```
+
+**macOS only:** since sslcheck isn't Apple-signed/notarized, a tarball
+downloaded via a browser (or anything else that sets the quarantine
+attribute) will get Gatekeeper-blocked the first time you run it —
+*"Apple could not verify 'sslcheck' is free of malware..."*. Clear the
+quarantine flag once, after extracting:
+
+```bash
+xattr -d com.apple.quarantine sslcheck
+```
+
+(The Homebrew Cask install path handles this automatically via a postflight
+hook — this manual step is only needed for direct tarball downloads.)
 
 Every release also publishes `checksums.txt` and `checksums.txt.sigstore.json`
 — a [Sigstore](https://www.sigstore.dev/) keyless signature bundle produced

@@ -45,15 +45,21 @@ jobs:
 
           for f in dist/*.deb; do
             echo "uploading $f to jammy"
-            curl -sf -u "$NEXUS_USERNAME:$NEXUS_PASSWORD" \
+            curl -sS --fail-with-body -u "$NEXUS_USERNAME:$NEXUS_PASSWORD" \
               -F "apt.asset=@${f};type=application/vnd.debian.binary-package" \
               "https://packages02.it.auth.gr/service/rest/v1/components?repository=jammy"
           done
 
           for f in dist/*.rpm; do
-            echo "uploading $f to rpm"
-            curl -sf -u "$NEXUS_USERNAME:$NEXUS_PASSWORD" \
+            case "$f" in
+              *aarch64*) arch=aarch64 ;;
+              *x86_64*)  arch=x86_64 ;;
+              *) echo "unrecognized rpm arch in filename: $f" >&2; exit 1 ;;
+            esac
+            echo "uploading $f to yummy/${arch}"
+            curl -sS --fail-with-body -u "$NEXUS_USERNAME:$NEXUS_PASSWORD" \
+              -F "yum.directory=${arch}" \
               -F "yum.asset=@${f}" \
               -F "yum.asset.filename=$(basename "$f")" \
-              "https://packages02.it.auth.gr/service/rest/v1/components?repository=rpm"
+              "https://packages02.it.auth.gr/service/rest/v1/components?repository=yummy"
           done

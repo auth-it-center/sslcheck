@@ -100,7 +100,9 @@ go install github.com/auth-it-center/sslcheck@latest
 
 ```
 sslcheck [flags] host [host...]
+sslcheck [flags] -f hosts.txt
 cat hosts.txt | sslcheck [flags]
+sslcheck [flags] -incert cert.pem
 ```
 
 Targets may be bare hostnames, `host:port`, or full URLs:
@@ -129,6 +131,15 @@ sslcheck -f hosts.txt
 sslcheck -f hosts.txt,more-hosts.txt extra.example.com
 ```
 
+Or validate certificate(s) already on disk with `-incert` (comma-separated,
+PEM or DER; a chain bundle's leading cert is treated as the leaf), skipping
+the network handshake entirely:
+
+```bash
+sslcheck -incert cert.pem
+sslcheck -incert cert.pem,chain.pem
+```
+
 ### Flags
 
 | Flag         | Default | Description                                                                          |
@@ -136,18 +147,22 @@ sslcheck -f hosts.txt,more-hosts.txt extra.example.com
 | `-c`         | `10`    | number of concurrent workers                                                          |
 | `-timeout`   | `8s`    | per-connection / CRL-fetch timeout                                                     |
 | `-port`      | `443`   | default port when a target doesn't specify one                                         |
-| `-f`, `-file`| —       | read targets from a file (comma-separated for multiple files)                          |
+| `-file`      | —       | read targets from file(s) (comma-separated)                                            |
+| `-f`         | —       | shorthand for `-file`                                                                  |
+| `-incert`    | —       | validate certificate(s) from local file(s) (comma-separated, PEM or DER) instead of connecting over the network |
 | `-json`      | `false` | output JSON instead of a table                                                         |
-| `-strict`    | `false` | require a normally-valid TLS chain before inspecting the cert (default: fetch regardless) |
-| `-starttls`  | `false` | connect in plaintext first and upgrade to TLS (SMTP/IMAP/POP3/FTP/LDAP; dialect inferred from the port — see [STARTTLS](#starttls)) |
-| `-revoked`   | `false` | only display targets that are revoked, or that errored out                              |
-| `-noout`     | `false` | suppress the normal report; only the fields selected below (if any) are printed         |
-| `-subject`   | `false` | print the certificate subject (appends a column; with `-noout`, prints just this field) |
-| `-issuer`    | `false` | print the certificate issuer (shown by default; with `-noout`, prints just this field)  |
-| `-serial`    | `false` | print the certificate serial number (shown by default; with `-noout`, prints just this field) |
-| `-san`       | `false` | print the certificate's Subject Alternative Names (appends a column; with `-noout`, prints just this field) |
-| `-startdate` | `false` | print the certificate's notBefore date (appends a column; with `-noout`, prints just this field) |
-| `-enddate`   | `false` | print the certificate's notAfter date (appends a column; with `-noout`, prints just this field) |
+| `-strict`    | `false` | require a valid TLS chain before inspecting the cert (default: fetch regardless)        |
+| `-starttls`  | `false` | upgrade to TLS via STARTTLS instead of an implicit handshake (SMTP/IMAP/POP3/FTP/LDAP; dialect inferred from the port — see [STARTTLS](#starttls)) |
+| `-revoked`   | `false` | display only targets that are revoked or that errored out                              |
+| `-noout`     | `false` | narrow output to just the fields selected below (same table/JSON shape, fewer columns/keys) |
+| `-subject`   | `false` | certificate subject (extra column; also selectable under `-noout`)                      |
+| `-issuer`    | `false` | certificate issuer (shown by default; also selectable under `-noout`)                   |
+| `-serial`    | `false` | certificate serial number (shown by default; also selectable under `-noout`)            |
+| `-san`       | `false` | certificate Subject Alternative Names (extra column; also selectable under `-noout`)    |
+| `-startdate` | `false` | certificate notBefore date (extra column; also selectable under `-noout`)               |
+| `-enddate`   | `false` | certificate notAfter date (extra column; also selectable under `-noout`)                |
+| `-status`    | `false` | target status (shown by default; also selectable under `-noout`)                       |
+| `-notes`     | `false` | result note (shown by default; also selectable under `-noout`)                         |
 
 ### Selecting specific fields
 
@@ -161,18 +176,27 @@ SERIAL                            TARGET       ISSUER                           
 1AA73FEA257BE3334B9A29552E6F878E  example.com  CN=Cloudflare TLS Issuing ECC CA 3,O=SS…  OK      2026-08-29        example.com,*.example.com
 ```
 
-Add `-noout` to suppress the table entirely and print *only* the fields you
-select, one `target: field=value` line per field — mirroring
-`openssl x509 -noout -subject -issuer`:
+A certificate with multiple SANs gets one per line, right under that row,
+without disturbing the table's column alignment:
+
+```bash
+$ sslcheck example.com -san
+SERIAL                            TARGET       ISSUER                                    STATUS  EXPIRES     NOTE  SAN
+1AA73FEA257BE3334B9A29552E6F878E  example.com  CN=Cloudflare TLS Issuing ECC CA 3,O=SS…  OK      2026-08-29        example.com
+                                                                                                                     *.example.com
+```
+
+Add `-noout` to narrow the table down to *only* the fields you select — it's
+still a table (and still a `-json` array if you pass both), just with fewer
+columns/keys, mirroring `openssl x509 -noout -subject -issuer`:
 
 ```bash
 $ sslcheck -noout -subject -issuer example.com
-example.com: subject=CN=example.com
-example.com: issuer=CN=Cloudflare TLS Issuing ECC CA 3,O=SSL Corporation,C=US
+TARGET       SUBJECT         ISSUER
+example.com  CN=example.com  CN=Cloudflare TLS Issuing ECC CA 3,O=SSL Corporation,C=US
 ```
 
-`-noout` with no fields selected prints nothing. `--json` output is
-unaffected by `-noout`/field flags — it always includes every field.
+`-noout` with no fields selected shows only `TARGET`.
 
 ### STARTTLS
 

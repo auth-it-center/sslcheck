@@ -87,13 +87,18 @@ type PrintOptions struct {
 	san         bool
 	startDate   bool
 	endDate     bool
+	status      bool
+	note        bool
 	revokedOnly bool
+	json        bool
+	noout       bool
+	host        bool
 }
 
 // Result holds everything discovered (or failed to be discovered) for a single target.
 type Result struct {
 	Target     string
-	Host       string
+	Host       string `header:"Host" option:"host"`
 	Error      error
 	Subject    string
 	Issuer     string

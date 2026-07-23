@@ -1,5 +1,45 @@
 # Changelog
 
+## [v0.0.3] - 2026-07-24
+
+### Added
+
+- `-incert` flag to validate certificate(s) read from local file(s)
+  (comma-separated, PEM or DER) against their CRL, instead of connecting to
+  a host over the network. Combines freely with hostname targets, `-file`,
+  and stdin.
+
+### Changed
+
+- Reworded `-h` flag help text to be more concise and fixed a couple of
+  inaccuracies: `-revoked`'s description now correctly reflects that it also
+  shows errored targets (not just revoked ones), and `-noout`'s description
+  now reflects that it narrows fields rather than switching to a different
+  output format.
+- Synced the README's flags table and examples with current behavior: added
+  the previously-undocumented `-status`/`-notes` rows, and updated the
+  `-noout` examples to show the table/JSON-shape-preserving behavior
+  instead of the old `target: field=value` text format.
+
+### Fixed
+
+- **SNI was silently not sent for the vast majority of targets.**
+  `normalizeTarget` computed the hostname for bare `host:port` targets (as
+  opposed to full `scheme://` URLs) but never returned it, so `fetchChain`'s
+  `tls.Config.ServerName` was empty for every such target — meaning no SNI
+  extension was sent during the handshake. On any server or CDN that relies
+  on SNI to select which certificate to present (very common - shared
+  hosting, multi-tenant CDNs), `sslcheck host:port` could silently inspect
+  a *different* host's certificate instead of the one requested. Confirmed
+  via a local test server presenting different certs per SNI name before
+  and after the fix.
+- **`go test` couldn't run a single test in the package.** `main.go`'s
+  `init()` unconditionally called `flag.CommandLine.Parse(os.Args[1:])` at
+  package load, which also fires under `go test` (before `testing` gets a
+  chance to parse its own `-test.*` flags) and exited the process
+  immediately. Flag parsing now happens in `main()` instead, which `go test`
+  never calls.
+
 ## [v0.0.2] - 2026-07-22
 
 ### Added
@@ -24,6 +64,19 @@
   targets (`sslcheck example.com -json` works the same as
   `sslcheck -json example.com`), and short flags accept an attached value
   (`-c4` as well as `-c 4`).
+- `-status`/`-notes`: print the target's status / result note, selectable
+  individually alongside the other `-noout` fields (shown by default
+  otherwise, same as `-issuer`/`-serial`).
+- Multiple Subject Alternative Names are now shown one per line under the
+  `SAN` column, instead of comma-joined onto one line, without breaking the
+  table's column alignment.
+
+### Changed
+
+- `-noout` no longer switches to a different output shape. Table output
+  stays a table (just with fewer columns) and `-json` output stays a JSON
+  array of objects (just with fewer keys) - previously `-noout` printed a
+  separate `target: field=value` text format regardless of `-json`.
 
 ### Fixed
 

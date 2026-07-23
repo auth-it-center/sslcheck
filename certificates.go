@@ -57,6 +57,7 @@ func normalizeTarget(raw, defaultPort string) (host, addr, proto string, err err
 		h = s
 		p = defaultPort
 	}
+	host = h
 	addr = net.JoinHostPort(h, p)
 	return
 }
@@ -123,6 +124,25 @@ func checkTarget(raw string, opts *TargetOptions) Result {
 		return r
 	}
 
+	return evaluateChain(r, chain, opts)
+}
+
+// checkCertFile validates a certificate read from a local file instead of
+// one fetched over the network, but otherwise runs the same CRL check as
+// checkTarget.
+func checkCertFile(path string, opts *TargetOptions) Result {
+	r := Result{Target: path}
+
+	chain, err := loadCertChain(path)
+	if err != nil {
+		r.Error = fmt.Errorf("loading certificate: %w", err)
+		return r
+	}
+
+	return evaluateChain(r, chain, opts)
+}
+
+func evaluateChain(r Result, chain []*x509.Certificate, opts *TargetOptions) Result {
 	leaf := chain[0]
 	r.Subject = leaf.Subject.String()
 	r.Issuer = leaf.Issuer.String()

@@ -1,5 +1,16 @@
 # Changelog
 
+## [v0.0.4] - 2026-12-04
+
+### Added
+
+- `-pq` flag for checking post-quantum readiness. It adds `TLS`, `KEX`,
+  `PQ-KEX`, `SIGALG` and `PQ-SIG` columns: the negotiated key-exchange
+  group, whether it's a hybrid ML-KEM group (e.g. `X25519MLKEM768`), and
+  whether the leaf certificate has a post-quantum signature (ML-DSA /
+  SLH-DSA). Works with `-noout`. JSON output now always includes
+  `tls_version`, `kex_group`, `pq_kex`, `sig_alg` and `pq_sig`.
+
 ## [v0.0.3] - 2026-07-24
 
 ### Added

@@ -163,6 +163,7 @@ sslcheck -incert cert.pem,chain.pem
 | `-enddate`   | `false` | certificate notAfter date (extra column; also selectable under `-noout`)                |
 | `-status`    | `false` | target status (shown by default; also selectable under `-noout`)                       |
 | `-notes`     | `false` | result note (shown by default; also selectable under `-noout`)                         |
+| `-pq`        | `false` | post-quantum readiness columns: TLS version, negotiated key-exchange group, whether it's PQ, and the cert's signature algorithm (see [Post-quantum](#post-quantum)) |
 
 ### Selecting specific fields
 
@@ -225,6 +226,33 @@ implicit TLS handshake) to that target:
 sslcheck smtp.example.org:587:starttls ldaps.example.org:636:tls
 ```
 
+### Post-quantum
+
+`-pq` reports whether a target is ready for post-quantum cryptography, on
+both halves of TLS:
+
+- **Key exchange** (`KEX`/`PQ-KEX`): the handshake offers the hybrid ML-KEM
+  groups (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`)
+  ahead of classical ones, and reports what the server actually picked.
+  `PQ-KEX yes` means the session is protected against
+  "harvest now, decrypt later".
+- **Certificate signature** (`SIGALG`/`PQ-SIG`): whether the leaf
+  certificate is signed with a post-quantum algorithm (ML-DSA / SLH-DSA).
+  Practically every public certificate is still classical today, so expect
+  `no` here.
+
+```bash
+$ sslcheck -noout -pq cloudflare.com github.com
+TARGET          TLS      KEX             PQ-KEX  SIGALG        PQ-SIG
+cloudflare.com  TLS 1.3  X25519MLKEM768  yes     ECDSA-SHA256  no
+github.com      TLS 1.3  X25519          no      ECDSA-SHA256  no
+```
+
+PQ key exchange needs TLS 1.3. For `-incert` targets there's no handshake,
+so only the signature columns are filled in. In `-json` output the
+`tls_version`, `kex_group`, `pq_kex`, `sig_alg` and `pq_sig` keys are always
+included (no `-pq` needed).
+
 ### JSON output
 
 ```bash
@@ -246,7 +274,12 @@ $ sslcheck -json example.com
       "http://c.cf-i.ssl.com/ae801ed1c55bb579d79208b0d772acfb8cc3a208.crl"
     ],
     "crl_checked": true,
-    "revoked": false
+    "revoked": false,
+    "tls_version": "TLS 1.3",
+    "kex_group": "X25519MLKEM768",
+    "pq_kex": true,
+    "sig_alg": "ECDSA-SHA256",
+    "pq_sig": false
   }
 ]
 ```

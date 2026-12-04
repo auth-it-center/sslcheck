@@ -89,6 +89,7 @@ type PrintOptions struct {
 	endDate     bool
 	status      bool
 	note        bool
+	pq          bool
 	revokedOnly bool
 	json        bool
 	noout       bool
@@ -111,6 +112,15 @@ type Result struct {
 	Revoked    bool
 	RevokedAt  time.Time
 	Note       string
+
+	// Post-quantum readiness. TLSVersion/KEXGroup/PQKEX are only set for
+	// network targets (HasHandshake), since a cert file has no handshake.
+	HasHandshake bool
+	TLSVersion   string
+	KEXGroup     string
+	PQKEX        bool
+	SigAlg       string
+	PQSig        bool
 }
 
 func newCRLCache() *CRLCache {

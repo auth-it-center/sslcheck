@@ -68,11 +68,16 @@ func normalizeTarget(raw, defaultPort string) (host, addr, proto string, err err
 // expired, self-signed, or otherwise "invalid" by normal Go verification -
 // we want the cert regardless of that, and we do our own revocation check.
 // Pass -strict to require a normally-valid chain before proceeding.
-func fetchChain(host, addr, proto string, opts *TargetOptions) ([]*x509.Certificate, error) {
+func fetchChain(host, addr, proto string, opts *TargetOptions) (*tls.ConnectionState, error) {
 	d := &net.Dialer{Timeout: opts.Timeout}
 	conf := &tls.Config{
 		ServerName:         host,
 		InsecureSkipVerify: !opts.Strict,
+		// CurvePreferences is deliberately left at Go's default, which
+		// (since Go 1.26) offers the X25519MLKEM768, SecP256r1MLKEM768 and
+		// SecP384r1MLKEM1024 hybrid post-quantum groups ahead of the
+		// classical ones - so the negotiated group reported by -pq is what
+		// a modern PQ-capable client would actually get.
 	}
 
 	var tlsConn *tls.Conn
@@ -105,7 +110,7 @@ func fetchChain(host, addr, proto string, opts *TargetOptions) ([]*x509.Certific
 	if len(state.PeerCertificates) == 0 {
 		return nil, fmt.Errorf("server presented no certificates")
 	}
-	return state.PeerCertificates, nil
+	return &state, nil
 }
 
 func checkTarget(raw string, opts *TargetOptions) Result {
@@ -118,13 +123,20 @@ func checkTarget(raw string, opts *TargetOptions) Result {
 	}
 	r.Host = host
 
-	chain, err := fetchChain(host, addr, proto, opts)
+	state, err := fetchChain(host, addr, proto, opts)
 	if err != nil {
 		r.Error = fmt.Errorf("TLS handshake: %w", err)
 		return r
 	}
 
-	return evaluateChain(r, chain, opts)
+	r.HasHandshake = true
+	r.TLSVersion = tls.VersionName(state.Version)
+	if state.CurveID != 0 {
+		r.KEXGroup = state.CurveID.String()
+	}
+	r.PQKEX = isPQGroup(state.CurveID)
+
+	return evaluateChain(r, state.PeerCertificates, opts)
 }
 
 // checkCertFile validates a certificate read from a local file instead of
@@ -151,6 +163,8 @@ func evaluateChain(r Result, chain []*x509.Certificate, opts *TargetOptions) Res
 	r.NotBefore = leaf.NotBefore
 	r.NotAfter = leaf.NotAfter
 	r.CRLURLs = leaf.CRLDistributionPoints
+	r.SigAlg = leaf.SignatureAlgorithm.String()
+	r.PQSig = isPQSigAlg(r.SigAlg)
 
 	if time.Now().After(leaf.NotAfter) {
 		r.Note = addNote(r.Note, "certificate expired")
@@ -209,4 +223,21 @@ func addNote(existing, add string) string {
 		return add
 	}
 	return existing + "; " + add
+}
+
+// isPQGroup reports whether a negotiated TLS key-exchange group is
+// post-quantum (ML-KEM, alone or in a hybrid with a classical ECDH group).
+// Matched by name so newly added ML-KEM groups are recognised without a
+// code change.
+func isPQGroup(id tls.CurveID) bool {
+	return id != 0 && strings.Contains(strings.ToUpper(id.String()), "MLKEM")
+}
+
+// isPQSigAlg reports whether a certificate signature algorithm name is a
+// post-quantum one (ML-DSA / SLH-DSA). Matched by name rather than by
+// x509.SignatureAlgorithm constant so it builds on Go versions whose x509
+// package predates those constants (they just report "Unknown" there).
+func isPQSigAlg(name string) bool {
+	n := strings.ToUpper(name)
+	return strings.Contains(n, "ML-DSA") || strings.Contains(n, "SLH-DSA")
 }

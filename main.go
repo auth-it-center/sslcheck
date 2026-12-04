@@ -28,6 +28,7 @@ var (
 	fStatus     *bool
 	fSubject    *bool
 	revoked     *bool
+	fPQ         *bool
 	args        []string
 )
 
@@ -53,6 +54,8 @@ func init() {
 	fEndDate = flag.Bool("enddate", false, "certificate notAfter date (extra column; also selectable under -noout)")
 	fNote = flag.Bool("notes", false, "result note (shown by default; also selectable under -noout)")
 	fStatus = flag.Bool("status", false, "target status (shown by default; also selectable under -noout)")
+
+	fPQ = flag.Bool("pq", false, "post-quantum readiness: negotiated key-exchange group, whether it is PQ (ML-KEM hybrid), and the cert's signature algorithm (extra columns; also selectable under -noout)")
 
 	revoked = flag.Bool("revoked", false, "display only targets that are revoked or that errored out")
 
@@ -143,6 +146,7 @@ func main() {
 		san:         *fSAN,
 		startDate:   *fStartDate,
 		endDate:     *fEndDate,
+		pq:          *fPQ,
 		revokedOnly: *revoked,
 		json:        *jsonOut,
 		noout:       *noout,

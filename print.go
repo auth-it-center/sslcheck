@@ -86,6 +86,11 @@ func printJSON(results []Result, opts PrintOptions) {
 			Revoked    bool      `json:"revoked"`
 			RevokedAt  time.Time `json:"revoked_at,omitempty"`
 			Note       string    `json:"note,omitempty"`
+			TLSVersion string    `json:"tls_version,omitempty"`
+			KEXGroup   string    `json:"kex_group,omitempty"`
+			PQKEX      *bool     `json:"pq_kex,omitempty"`
+			SigAlg     string    `json:"sig_alg,omitempty"`
+			PQSig      *bool     `json:"pq_sig,omitempty"`
 		}
 
 		out := make([]jr, 0, len(results))
@@ -104,6 +109,15 @@ func printJSON(results []Result, opts PrintOptions) {
 				Revoked:    r.Revoked,
 				RevokedAt:  r.RevokedAt,
 				Note:       r.Note,
+				TLSVersion: r.TLSVersion,
+				KEXGroup:   r.KEXGroup,
+				SigAlg:     r.SigAlg,
+			}
+			if r.HasHandshake {
+				item.PQKEX = &r.PQKEX
+			}
+			if r.SigAlg != "" {
+				item.PQSig = &r.PQSig
 			}
 			if r.Error != nil {
 				item.Error = r.Error.Error()
@@ -142,6 +156,17 @@ func printJSON(results []Result, opts PrintOptions) {
 		if opts.note {
 			e["note"] = noteOf(r)
 		}
+		if opts.pq {
+			e["tls_version"] = r.TLSVersion
+			e["kex_group"] = r.KEXGroup
+			if r.HasHandshake {
+				e["pq_kex"] = r.PQKEX
+			} else {
+				e["pq_kex"] = nil
+			}
+			e["sig_alg"] = r.SigAlg
+			e["pq_sig"] = r.PQSig
+		}
 		if opts.host {
 			e["host"] = r.Host
 		}
@@ -177,6 +202,24 @@ func tableColumns(opts PrintOptions) (cols []tableColumn, sanCol int) {
 		})
 	}
 
+	addPQ := func() {
+		add("TLS", func(r Result) string { return dash(r.TLSVersion) })
+		add("KEX", func(r Result) string { return dash(r.KEXGroup) })
+		add("PQ-KEX", func(r Result) string {
+			if !r.HasHandshake {
+				return "-"
+			}
+			return yesNo(r.PQKEX)
+		})
+		add("SIGALG", func(r Result) string { return dash(r.SigAlg) })
+		add("PQ-SIG", func(r Result) string {
+			if r.SigAlg == "" {
+				return "-"
+			}
+			return yesNo(r.PQSig)
+		})
+	}
+
 	if opts.noout {
 		add("TARGET", func(r Result) string { return r.Target })
 		if opts.subject {
@@ -203,6 +246,9 @@ func tableColumns(opts PrintOptions) (cols []tableColumn, sanCol int) {
 		if opts.note {
 			add("NOTE", noteOf)
 		}
+		if opts.pq {
+			addPQ()
+		}
 		if opts.host {
 			add("HOST", func(r Result) string { return r.Host })
 		}
@@ -227,10 +273,27 @@ func tableColumns(opts PrintOptions) (cols []tableColumn, sanCol int) {
 	if opts.endDate {
 		add("ENDDATE", func(r Result) string { return formatExpiry(r.NotAfter) })
 	}
+	if opts.pq {
+		addPQ()
+	}
 	if opts.host {
 		add("HOST", func(r Result) string { return r.Host })
 	}
 	return cols, sanCol
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
 }
 
 // printTable renders results as a tabwriter-aligned table whose columns
